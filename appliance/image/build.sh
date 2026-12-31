@@ -1,6 +1,9 @@
 #!/bin/bash
 # Builds the ready-made SD card image with pi-gen, Raspberry Pi's own image builder, inside Docker.
 # Needs Docker, about 15 GB of disk and an hour (much less on a 64-bit ARM computer).
+#
+#   NATIVE=yes ./build.sh     without Docker: as root, with the packages listed in pi-gen's "depends" installed
+#   APT_PROXY=http://…        through a package cache
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -35,8 +38,13 @@ LOCALE_DEFAULT='C.UTF-8'
 KEYBOARD_KEYMAP='us'
 TIMEZONE_DEFAULT='Etc/UTC'
 EOF
+[ -z "${APT_PROXY:-}" ] || echo "APT_PROXY='$APT_PROXY'" >> "$work/pi-gen/config"
 
-(cd "$work/pi-gen" && ./build-docker.sh)
+if [ "${NATIVE:-no}" = yes ]; then
+    (cd "$work/pi-gen" && ./build.sh)
+else
+    (cd "$work/pi-gen" && ./build-docker.sh)
+fi
 mkdir -p "$here/deploy"
 cp "$work/pi-gen/deploy/"*.img.xz "$here/deploy/"
 (cd "$here/deploy" && sha256sum ./*.img.xz > SHA256SUMS)

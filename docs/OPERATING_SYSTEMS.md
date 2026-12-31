@@ -7,7 +7,7 @@ ready-made image contains.
 | --- | --- | --- | --- |
 | **Raspberry Pi OS Lite 64-bit, trixie, real-time kernel** | yes | by Raspberry Pi | **recommended** |
 | Raspberry Pi OS Lite 64-bit, trixie, standard kernel | no | by Raspberry Pi | supported |
-| Raspberry Pi OS Lite 64-bit, bookworm | not confirmed | by Raspberry Pi | installer; no TTL lines (its libgpiod is too old) |
+| Raspberry Pi OS Lite 64-bit, bookworm | yes, same kernel package | by Raspberry Pi | installer; no TTL lines (its libgpiod is too old) |
 | DietPi 64-bit | with the same kernel | needs switching on | experimental |
 | Debian arm64 | yes | needs Raspberry Pi's libcamera | experimental |
 | Buildroot, Yocto | yes | needs integration | possible, not provided |
