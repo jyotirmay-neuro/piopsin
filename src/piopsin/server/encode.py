@@ -41,16 +41,27 @@ class LosslessEncoder(RawEncoder):
 
 class JpegEncoder(RawEncoder):
     def __init__(self, quality: int):
+        self._quality = quality_of("mjpeg", quality)
+        self._simple = self._cv2 = None
         try:
-            import cv2
+            import simplejpeg  # comes with picamera2 and is the faster one
+            self._simple = simplejpeg
         except ImportError:
-            raise SourceError("MJPEG on the processor needs OpenCV (python3-opencv)") from None
-        self._cv2, self._quality = cv2, quality_of("mjpeg", quality)
+            try:
+                import cv2
+                self._cv2 = cv2
+            except ImportError:
+                raise SourceError("MJPEG on the processor needs simplejpeg or OpenCV (python3-simplejpeg)") from None
 
     def encode(self, frame: Captured) -> Captured:
         if frame.pixel_format not in (PixelFormat.Mono8, PixelFormat.BGR8):
             raise SourceError(f"MJPEG needs Mono8 or BGR8, not {frame.pixel_format.name}")
-        shape = (frame.height, frame.width, 3) if frame.pixel_format is PixelFormat.BGR8 else (frame.height, frame.width)
+        color = frame.pixel_format is PixelFormat.BGR8
+        if self._simple is not None:
+            image = np.frombuffer(frame.data, np.uint8).reshape(frame.height, frame.width, 3 if color else 1)
+            return replace(frame, codec=Codec.MJPEG, data=self._simple.encode_jpeg(
+                np.ascontiguousarray(image), quality=self._quality, colorspace="BGR" if color else "GRAY"))
+        shape = (frame.height, frame.width, 3) if color else (frame.height, frame.width)
         ok, data = self._cv2.imencode(".jpg", np.frombuffer(frame.data, np.uint8).reshape(shape),
                                       [self._cv2.IMWRITE_JPEG_QUALITY, self._quality])
         if not ok:

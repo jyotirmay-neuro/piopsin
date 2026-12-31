@@ -26,7 +26,7 @@ dependencies = [
 [project.optional-dependencies]
 # What a computer needs to receive compressed streams. Uncompressed and lossless streams need neither.
 client = ["av>=14", "opencv-python-headless>=4.8", "psutil>=5.9"]
-dev = ["pytest>=8", "pytest-timeout>=2.3", "pytest-xdist>=3.5", "ruff>=0.6", "av>=14", "opencv-python-headless>=4.8", "psutil>=5.9", "build>=1.2"]
+dev = ["pytest>=8", "pytest-timeout>=2.3", "pytest-xdist>=3.5", "ruff>=0.6", "av>=14", "opencv-python-headless>=4.8", "psutil>=5.9", "simplejpeg>=1.7", "build>=1.2"]
 
 [project.scripts]
 piopsin = "piopsin.cli:main"

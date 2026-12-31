@@ -14,5 +14,5 @@ venv/
 *.mp4
 *.img
 *.img.xz
-image/work/
-image/deploy/
+appliance/image/work/
+appliance/image/deploy/

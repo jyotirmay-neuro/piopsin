@@ -184,6 +184,7 @@ def _defaults() -> dict:
 # ---------------------------------------------------------------------------- commands for the camera itself
 
 def cmd_serve(args) -> int:
+    from piopsin.appliance import Trial, boot_problems
     from piopsin.server import system
     from piopsin.server.retry import RetryingSource
     from piopsin.server.service import CameraService, Config
@@ -216,7 +217,9 @@ def cmd_serve(args) -> int:
         encoder_threads=settings["encoder_threads"] or max(1, (os.cpu_count() or 2) - 1))
     service = CameraService(source, config, health=system.Health(), pins=pins,
                             save=lambda changes: settings_file.update(**changes))
+    service.warnings += boot_problems()
     service.start()
+    trial = Trial()
     stop = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
@@ -224,6 +227,7 @@ def cmd_serve(args) -> int:
     try:
         while not stop.wait(1.0):
             system.notify("WATCHDOG=1")
+            trial.tick()
             stream = service.stream
             if getattr(source, "problem", "") or (stream is not None and stream.error):
                 light.show("fault")
@@ -282,6 +286,15 @@ def cmd_setup(args) -> int:
     system.write_boot_config(path, new)
     _say(f"Done, power may be cut again. Sensor: {sensor or 'detected automatically'}, trigger: {trigger}, kernel: "
          f"{kernel}. This takes effect after a restart: sudo reboot")
+    return 0
+
+
+def cmd_update(args) -> int:
+    from piopsin.appliance import Versions
+
+    version = Versions().install(Path(args.file))
+    _say(f"Version {version} is installed and runs after a restart: sudo systemctl restart piopsin")
+    _say("If it does not work, the camera goes back to the present version by itself.")
     return 0
 
 
@@ -375,6 +388,8 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--trigger", choices=("off", "external", "internal"))
     s.add_argument("--kernel", choices=("rt", "standard"))
     s.add_argument("--dry-run", action="store_true", help="only show the new config.txt")
+    s = add("update", cmd_update, "install a new version from a file")
+    s.add_argument("file")
     add("doctor", cmd_doctor, "check this camera and say how to fix what is wrong")
     return p
 

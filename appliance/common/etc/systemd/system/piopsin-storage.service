@@ -1,0 +1,17 @@
+[Unit]
+Description=PiOpsin settings and buffer partitions
+DefaultDependencies=no
+After=systemd-udev-settle.service systemd-remount-fs.service
+Wants=systemd-udev-settle.service
+Before=piopsin.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/default/piopsin
+ExecStart=/usr/bin/python3 -m piopsin.appliance storage
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

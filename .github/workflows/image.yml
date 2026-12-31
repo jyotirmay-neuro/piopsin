@@ -1,0 +1,23 @@
+name: SD card image
+
+# Takes a while, so it runs only on request. The image is kept with the run; attach it to a release by hand after it
+# has been checked on a camera (docs/HARDWARE_VALIDATION.md).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: ./appliance/image/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: piopsin-image
+          path: appliance/image/deploy/*
+          compression-level: 0

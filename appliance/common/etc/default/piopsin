@@ -1,0 +1,3 @@
+# Where the camera keeps its settings and its frame buffer.
+PIOPSIN_STATE=/var/lib/piopsin
+PIOPSIN_BUFFER=/var/lib/piopsin-buffer

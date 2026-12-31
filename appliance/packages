@@ -1,0 +1,9 @@
+python3
+python3-numpy
+python3-picamera2
+python3-libgpiod
+python3-av
+python3-simplejpeg
+avahi-daemon
+fdisk
+e2fsprogs

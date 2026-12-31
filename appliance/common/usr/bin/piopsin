@@ -1,0 +1,4 @@
+#!/bin/sh
+# shellcheck source=/dev/null
+[ -r /etc/default/piopsin ] && . /etc/default/piopsin && export PIOPSIN_STATE PIOPSIN_BUFFER
+exec /usr/bin/python3 -m piopsin.cli "$@"

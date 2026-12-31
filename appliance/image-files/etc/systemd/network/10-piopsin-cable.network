@@ -1,0 +1,18 @@
+# An address from the network's router, and at the same time one that needs no router, so that the camera is also
+# found when its cable goes straight into a computer.
+[Match]
+Type=ether
+Kind=!*
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+DHCP=ipv4
+LinkLocalAddressing=yes
+IPv6AcceptRA=yes
+
+[DHCPv4]
+# The read-only system has a new machine ID at every start; the hardware address keeps the camera's address the same.
+ClientIdentifier=mac
+RouteMetric=100

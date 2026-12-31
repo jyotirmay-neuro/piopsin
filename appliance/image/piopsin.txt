@@ -1,0 +1,20 @@
+# Settings for this camera, read every time it starts. Edit with any text editor; lines starting with # are ignored.
+# Everything is optional. By cable the camera works without any of it.
+
+# A name to tell cameras apart, shown by camrec's tooltips and "piopsin find".
+#name=cage-3
+
+# With an access key, only computers that know it can use the camera. Without one, everybody on the network can.
+#access_key=
+
+# Wi-Fi. A cable is faster and steadier; use Wi-Fi only where there is none.
+#wifi_name=
+#wifi_password=
+#wifi_country=DE
+
+# A fixed address for the cable connection, in addition to the automatic one.
+#address=192.168.1.42/24
+
+# Remote login as user "piopsin" over SSH. It is switched off unless one of these is set.
+#ssh_key=ssh-ed25519 AAAA... you@computer
+#password=

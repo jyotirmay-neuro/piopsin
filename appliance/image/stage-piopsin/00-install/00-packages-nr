@@ -1,0 +1,4 @@
+linux-image-rpi-v8-rt overlayroot
+openssh-server sudo systemd-timesyncd rfkill iproute2 kmod udev dbus
+wpasupplicant wireless-regdb firmware-brcm80211
+raspi-utils

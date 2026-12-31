@@ -1,0 +1,19 @@
+[Unit]
+Description=PiOpsin name, access and network from piopsin.txt
+DefaultDependencies=no
+RequiresMountsFor=/boot/firmware
+After=piopsin-storage.service systemd-tmpfiles-setup.service
+Wants=piopsin-storage.service
+Before=piopsin.service systemd-networkd.service avahi-daemon.service network-pre.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/default/piopsin
+ExecStart=/usr/bin/python3 -m piopsin.appliance identity
+
+[Install]
+WantedBy=multi-user.target

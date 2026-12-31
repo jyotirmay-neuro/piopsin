@@ -1,0 +1,26 @@
+[Unit]
+Description=PiOpsin network camera
+Documentation=https://github.com/jyotirmay-neuro/piopsin
+Wants=piopsin-storage.service
+After=piopsin-storage.service piopsin-identity.service
+# Never give up restarting: a camera has nobody who would start it by hand.
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+EnvironmentFile=-/etc/default/piopsin
+ExecStart=/usr/bin/python3 -m piopsin.appliance launch
+Restart=always
+RestartSec=2
+WatchdogSec=30
+# Long enough to move the frame buffer from RAM to storage.
+TimeoutStopSec=150
+TimeoutStartSec=60
+Nice=-10
+OOMScoreAdjust=-900
+LimitNOFILE=4096
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

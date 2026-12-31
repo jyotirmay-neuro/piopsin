@@ -1,0 +1,13 @@
+[Match]
+Type=wlan
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+DHCP=ipv4
+IPv6AcceptRA=yes
+
+[DHCPv4]
+ClientIdentifier=mac
+RouteMetric=600
