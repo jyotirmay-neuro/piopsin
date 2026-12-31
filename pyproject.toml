@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "piopsin"
+dynamic = ["version"]
+description = "Turns a single-board computer and a camera module into a networked machine-vision camera"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+authors = [{ name = "piopsin contributors" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Topic :: Scientific/Engineering",
+]
+dependencies = [
+    "numpy>=1.24,<3",
+    "tomli>=2; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+# What a computer needs to receive compressed streams. Uncompressed and lossless streams need neither.
+client = ["av>=14", "opencv-python-headless>=4.8", "psutil>=5.9"]
+dev = ["pytest>=8", "pytest-timeout>=2.3", "pytest-xdist>=3.5", "ruff>=0.6", "av>=14", "opencv-python-headless>=4.8", "psutil>=5.9", "build>=1.2"]
+
+[project.scripts]
+piopsin = "piopsin.cli:main"
+
+[project.urls]
+Repository = "https://github.com/jyotirmay-neuro/piopsin"
+
+[tool.hatch.version]
+path = "src/piopsin/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/piopsin"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+timeout = 120
+markers = ["slow: takes more than a few seconds"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]

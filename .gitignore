@@ -1,0 +1,18 @@
+dist/
+build/
+*.egg-info/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+*.log
+# recordings and SD images
+*.raw
+*.mkv
+*.mp4
+*.img
+*.img.xz
+image/work/
+image/deploy/
