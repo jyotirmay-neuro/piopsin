@@ -38,7 +38,8 @@ from piopsin.protocol import Codec, FrameFlag, FrameMeta, Kind
 
 log = logging.getLogger("piopsin.client")
 
-SILENCE_S = 3.0             # the camera sends something at least every second
+SILENCE_S = 3.0             # reconnect after this; the camera sends something at least every second ...
+QUIET_S = 1.6               # ... so already this long without a sign means the link is down
 RETRY_S = 0.5
 QUEUE_BYTES = 128 << 20
 BAD_RECORD_RETRIES = 5
@@ -287,6 +288,7 @@ class Camera:
         self._send_lock = threading.Lock()
         self._ack_at = 0.0
         self._down_since: float | None = None
+        self._heard_at = time.monotonic()
         self._reconnects = 0
         self._cutoff_ns: int | None = None
         self._finish_wanted: str | None = None
@@ -379,14 +381,16 @@ class Camera:
         fill = (buf.get("ram_used", 0) + buf.get("spill_used", 0)) / capacity if capacity else 0.0
         with self._cond:
             pending = max(int(stream.get("head") or 0), self._received) - self._read
-            down = 0.0 if self._down_since is None else time.monotonic() - self._down_since
+            now = time.monotonic()
+            quiet = 0.0 if self._queue else now - self._heard_at
+            down = now - self._down_since if self._down_since is not None else quiet if quiet > QUIET_S else 0.0
             if self._ended is not None:
                 state, pending = "ended", 0
             elif self._lost is not None:
                 state = "lost"
             elif self._reader is None:
                 state, pending = "idle", 0
-            elif self._down_since is not None and down > 1.0:
+            elif down > 1.0:
                 state = "link_down"
             else:
                 state = "catching_up" if pending > max(8.0, self._fps()) else "live"
@@ -428,7 +432,7 @@ class Camera:
                 return
             with self._cond:
                 if self._down_since is None:
-                    self._down_since = time.monotonic()
+                    self._down_since = self._heard_at
                     log.warning("lost the connection to the camera; it keeps recording into its buffer")
                 down = time.monotonic() - self._down_since
             if down > self.max_outage_s:
@@ -457,8 +461,10 @@ class Camera:
                 self._reconnects += 1
                 log.info("connected again after %.1f s", time.monotonic() - self._down_since)
             self._down_since = None
+            self._heard_at = time.monotonic()
         while not halt.is_set():
             record = protocol.recv(s)
+            self._heard_at = time.monotonic()
             if record.kind is Kind.KEEPALIVE:
                 if target.get("retained"):
                     self._enqueue({"reason": "retained stream read to its end", "dropped": {}}, 0, halt)

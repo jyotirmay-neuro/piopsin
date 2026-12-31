@@ -97,7 +97,14 @@ def test_unplugged_cable(rig, fmt):
     begin(cam, fps=50, stream_format=fmt)
     frames = read_n(cam, 20)
     p.stall()
-    wait_for(lambda: cam.flow().state == "link_down", 10, "link_down")
+    began = time.monotonic()
+    while cam.flow().state != "link_down":
+        assert time.monotonic() - began < 10
+        f = cam.read(0.1)
+        if f is not None:
+            frames.append((f.meta, np.array(f.pixels)))
+            f.release()
+    assert time.monotonic() - began < 2.5, "well before anybody could take the camera for dead"
     time.sleep(3)
     p.cut()
     p.restore()
