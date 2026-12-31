@@ -432,16 +432,22 @@ class CameraService:
         self._touch(request.get("token"))
         return {"clock_ns": self.source.clock_ns()}
 
+    def problems(self, health: dict[str, Any]) -> list[str]:
+        """Everything a user should know about, in plain words."""
+        missing = getattr(self.source, "problem", "")
+        return [*([missing] if missing else []), *self.warnings, *health.get("problems", [])]
+
     def op_status(self, request: dict[str, Any]) -> dict[str, Any]:
         self._touch(request.get("token"))
+        health = self._health()
         with self._lock:
             lease, stream = self._lease, self.stream
             return {
                 "clock_ns": self.source.clock_ns(), "boot_id": self.boot_id,
                 "state": "idle" if stream is None else "ended" if stream.ended else "streaming",
                 "controller": lease.client_name if lease else None,
-                "stream": stream.status() if stream else None, "health": self._health(),
-                "retained": self._retained_list(), "warnings": list(self.warnings),
+                "stream": stream.status() if stream else None, "health": health,
+                "retained": self._retained_list(), "warnings": self.problems(health),
                 "line_levels": self.lines.levels() if self.lines else {}}
 
     def op_apply(self, request: dict[str, Any]) -> dict[str, Any]:
