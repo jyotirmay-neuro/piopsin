@@ -1,0 +1,15 @@
+model = "OV9281"
+title = "OmniVision OV9281 / OV9282"
+modules = "mono global-shutter modules from Arducam, InnoMaker, Waveshare and others"
+ids = ["ov9281", "ov9282"]
+shutter = "global"
+base_size = [1280, 800]               # what "full image" means: the whole view at a rate useful for video
+
+[trigger]
+method = "overlay"                      # set at boot: changing it needs a restart
+overlay = "ov9281"
+parameter = "trigger-mode=1"
+exposure = "setting"                    # a rising edge starts one frame with the exposure that was set
+active = "high"
+input = "FSIN pin; its voltage depends on the module (often 1.8 V, some have a 3.3 V input): check the maker's page."
+source = "https://github.com/raspberrypi/linux/blob/rpi-6.12.y/arch/arm/boot/dts/overlays/README"

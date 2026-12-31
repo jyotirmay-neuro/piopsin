@@ -1,0 +1,6 @@
+model = "OV5647"
+title = "OmniVision OV5647"
+modules = "Camera Module 1 and the many modules like it, also without infrared filter"
+ids = ["ov5647"]
+shutter = "rolling"
+base_size = [1296, 972]               # what "full image" means: the whole view at a rate useful for video

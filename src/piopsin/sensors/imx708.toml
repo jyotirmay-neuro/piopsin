@@ -1,0 +1,6 @@
+model = "IMX708"
+title = "Sony IMX708"
+modules = "Camera Module 3"
+ids = ["imx708", "imx708_wide", "imx708_noir", "imx708_wide_noir"]
+shutter = "rolling"
+base_size = [2304, 1296]               # what "full image" means: the whole view at a rate useful for video

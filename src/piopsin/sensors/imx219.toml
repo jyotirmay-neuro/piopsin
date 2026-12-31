@@ -1,0 +1,6 @@
+model = "IMX219"
+title = "Sony IMX219"
+modules = "Camera Module 2, NoIR and compatible modules"
+ids = ["imx219"]
+shutter = "rolling"
+base_size = [1640, 1232]               # what "full image" means: the whole view at a rate useful for video

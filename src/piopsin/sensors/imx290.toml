@@ -1,0 +1,6 @@
+model = "IMX290"
+title = "Sony IMX290 / IMX327 / IMX462"
+modules = "low-light modules"
+ids = ["imx290", "imx327", "imx462"]
+shutter = "rolling"
+base_size = [1920, 1080]               # what "full image" means: the whole view at a rate useful for video

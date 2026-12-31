@@ -1,0 +1,16 @@
+model = "IMX296"
+title = "Sony IMX296"
+modules = "Raspberry Pi Global Shutter Camera and compatible modules"
+ids = ["imx296"]
+shutter = "global"
+base_size = [1456, 1088]               # what "full image" means: the whole view at a rate useful for video
+
+[trigger]
+method = "module"                       # a kernel module parameter; no reboot needed
+module = "imx296"
+on = 1
+exposure = "pulse"                      # the low level of the trigger pulse is the exposure ...
+exposure_offset_us = 14.26              # ... plus this
+active = "low"
+input = "XTR pad, 1.8 V (not 3.3 V). On boards with transistor Q2, resistor R11 must be removed."
+source = "https://www.raspberrypi.com/documentation/accessories/global-shutter-camera.html"

@@ -1,0 +1,15 @@
+model = "OV7251"
+title = "OmniVision OV7251"
+modules = "small mono global-shutter modules"
+ids = ["ov7251"]
+shutter = "global"
+base_size = [640, 480]               # what "full image" means: the whole view at a rate useful for video
+
+[trigger]
+method = "module"
+module = "ov7251"
+on = 2                                  # "sink"
+exposure = "setting"
+active = "high"
+input = "FSIN pin; its voltage depends on the module: check the maker's page."
+source = "https://github.com/raspberrypi/linux/blob/rpi-6.12.y/drivers/media/i2c/ov7251.c"

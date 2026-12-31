@@ -1,0 +1,6 @@
+model = "IMX477"
+title = "Sony IMX477"
+modules = "High Quality Camera"
+ids = ["imx477", "imx378"]
+shutter = "rolling"
+base_size = [2028, 1520]               # what "full image" means: the whole view at a rate useful for video
