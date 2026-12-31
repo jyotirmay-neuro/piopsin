@@ -1,0 +1,9 @@
+# The read-only system has no machine ID of its own, so systemd takes every start for the first one and switches on
+# all services its presets allow. Only what the camera needs is allowed; above all, SSH stays off until asked for.
+enable piopsin.service
+enable piopsin-storage.service
+enable piopsin-identity.service
+enable systemd-networkd.service
+enable systemd-timesyncd.service
+enable avahi-daemon.service
+disable *

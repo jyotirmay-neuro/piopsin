@@ -1,8 +1,7 @@
 [Unit]
 Description=PiOpsin settings and buffer partitions
 DefaultDependencies=no
-After=systemd-udev-settle.service systemd-remount-fs.service
-Wants=systemd-udev-settle.service
+After=systemd-udevd.service systemd-remount-fs.service
 Before=piopsin.service shutdown.target
 Conflicts=shutdown.target
 

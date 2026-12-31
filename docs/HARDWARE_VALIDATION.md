@@ -4,6 +4,13 @@
 a Raspberry Pi. Do the checks for the board and module you use, write down the
 results, and please report them.
 
+What was tried instead, in an emulated Raspberry Pi 3 (QEMU) with the system of the
+ready-made image and its real-time kernel: the first start with partitioning,
+later starts, the camera service without a camera module, its commands over the
+network, and power cuts while settings and frames were being written. The
+emulator has no camera, no hardware watchdog and no realistic speed, and its card
+never fails by itself.
+
 Keep the versions (`piopsin status CAMERA --json`) with the results.
 
 ## Basics

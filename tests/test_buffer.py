@@ -11,6 +11,7 @@ from piopsin.server import buffer
 from piopsin.server.buffer import FrameStore, Limits, recover
 
 KB = 1024
+STREAM = "0123456789ab"
 
 
 def rec(seq: int, size: int = 10 * KB) -> bytes:
@@ -115,12 +116,12 @@ def test_storage_failure_falls_back_to_ram(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("damage", ["none", "torn", "zeros", "garbage"])
 def test_recover_after_power_cut(tmp_path, damage):
-    s = FrameStore(limits(spill_bytes=10_000 * KB), tmp_path / "a", {"note": "hello"})
+    s = FrameStore(limits(spill_bytes=10_000 * KB), tmp_path / STREAM, {"note": "hello"})
     put_all(s, 1, 60)
     assert s.persist(10)
     s.ack(12)
     s.close(discard=False)
-    last = sorted((tmp_path / "a").glob("*.seg"))[-1]
+    last = sorted((tmp_path / STREAM).glob("*.seg"))[-1]
     in_last = [q for q, _o, _s in buffer.read_segment(last)]
     data = last.read_bytes()
     if damage == "torn":
@@ -142,10 +143,12 @@ def test_recover_after_power_cut(tmp_path, damage):
 
 
 def test_recover_ignores_empty_folders(tmp_path):
-    (tmp_path / "x").mkdir()
-    (tmp_path / "x" / "0000000000000001.seg").write_bytes(b"")
+    (tmp_path / STREAM).mkdir()
+    (tmp_path / STREAM / "0000000000000001.seg").write_bytes(b"")
+    (tmp_path / "lost+found").mkdir()
     assert recover(tmp_path) == []
-    assert not (tmp_path / "x").exists()
+    assert not (tmp_path / STREAM).exists()
+    assert (tmp_path / "lost+found").exists(), "belongs to the file system"
 
 
 def test_end_record_always_fits():

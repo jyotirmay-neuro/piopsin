@@ -93,7 +93,8 @@ def _label(device: str, run: Run) -> str:
 
 def _format(device: str, label: str, run: Run) -> bool:
     options = ["-T", "largefile4"] if label == BUF_LABEL else []
-    done = run("mkfs.ext4", "-q", "-F", "-b", "4096", "-m", "0", "-L", label, *options, device)
+    # Not erasing the partition first: on a large, slow card that would take longer than a start may last.
+    done = run("mkfs.ext4", "-q", "-F", "-E", "nodiscard", "-b", "4096", "-m", "0", "-L", label, *options, device)
     if done.returncode:
         log.error("%s could not be formatted: %s", device, done.stderr.strip())
     return done.returncode == 0
@@ -133,6 +134,8 @@ def prepare_storage(state: Path = system.STATE_DIR, buffer: Path = system.SPILL_
         disk = disk or system_disk(run)
         if disk and add_partitions(disk, run):
             devices = {CFG_LABEL: partition_name(disk, 3), BUF_LABEL: partition_name(disk, 4)}
+    else:
+        run("udevadm", "settle", "--timeout=10")        # a USB drive takes a moment to appear
     mounted = {}
     for label, folder, options in ((CFG_LABEL, state, "ro,noatime"), (BUF_LABEL, buffer, "noatime,commit=5")):
         # Without our own partitions, one the user labelled counts too (a USB drive as buffer, for instance).

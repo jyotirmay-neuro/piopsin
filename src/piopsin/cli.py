@@ -166,8 +166,8 @@ def cmd_bench(args) -> int:
             speed = cam.measure_link(3.0)
         if speed is None:
             raise CameraError("the camera is recording; try again later")
-        _say(f"Network to {cam.device['serial']}: {speed / 1e6:.0f} MB/s ({speed * 8e-6:.0f} Mbit/s)")
-        _say(f"On the camera, run: piopsin bench --network {speed / 1e6:.0f}")
+        _say(f"Network to {cam.device['serial']}: {speed / 1e6:.1f} MB/s ({speed * 8e-6:.0f} Mbit/s)")
+        _say(f"On the camera, run: piopsin bench --network {speed / 1e6:.1f}")
         return 0
     from piopsin.server.system import SPILL_DIR, buffer_limits
 

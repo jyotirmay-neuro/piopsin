@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import threading
 import time
@@ -30,6 +31,7 @@ log = logging.getLogger("piopsin.buffer")
 MB = 1 << 20
 MANIFEST = "stream.json"
 SUFFIX = ".seg"
+STREAM_FOLDER = re.compile(r"[0-9a-f]{12}")     # a stream ID
 
 
 @dataclass(frozen=True)
@@ -465,12 +467,13 @@ class Retained:
 
 
 def recover(spill_dir: Path | str) -> list[Retained]:
-    """Every stream with intact records under `spill_dir`; folders with nothing usable are removed."""
+    """Every stream with intact records under `spill_dir`; stream folders with nothing usable are removed. Anything
+    else there, such as the file system's own lost+found, is not ours to touch."""
     out: list[Retained] = []
     root = Path(spill_dir)
     if not root.is_dir():
         return out
-    for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+    for folder in sorted(p for p in root.iterdir() if p.is_dir() and STREAM_FOLDER.fullmatch(p.name)):
         index: dict[int, tuple[Path, int, int]] = {}
         for path in sorted(folder.glob(f"*{SUFFIX}")):
             for seq, offset, size in read_segment(path):

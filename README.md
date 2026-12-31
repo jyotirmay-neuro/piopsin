@@ -9,10 +9,12 @@ every frame.
 
 The name joins the Pi with *opsin*, the light-sensing protein of the eye.
 
-**Current status: not yet tried on real hardware.** Everything is tested with
-simulated cameras, a simulated bad network and simulated power cuts. Work
-through the [hardware checks](docs/HARDWARE_VALIDATION.md) with your own camera
-before you rely on it for an experiment.
+**Current status: not yet tried on a real Raspberry Pi.** Everything is tested
+with simulated cameras and a simulated bad network, and the system of the
+ready-made image runs in an emulated Raspberry Pi 3. Real sensors, real speeds
+and real TTL signals are untested. Work through the
+[hardware checks](docs/HARDWARE_VALIDATION.md) with your own camera before you
+rely on it for an experiment.
 
 ## What it does
 
