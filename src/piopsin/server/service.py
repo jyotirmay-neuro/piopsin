@@ -27,8 +27,9 @@ from piopsin import __version__, protocol
 from piopsin.protocol import Kind
 from piopsin.server.buffer import FrameStore, LatestStore, Limits, Retained, recover
 from piopsin.server.encode import make_encoder
-from piopsin.server.source import Settings, Source, SourceError
-from piopsin.server.stream import Stream
+from piopsin.server.lines import Gpio, LineSet, parse
+from piopsin.server.source import Captured, Settings, Source, SourceError
+from piopsin.server.stream import Gate, Stream
 
 log = logging.getLogger("piopsin.service")
 
@@ -48,6 +49,7 @@ class Config:
     orphan_s: float = 600.0
     encoder_threads: int = 3
     discovery: bool = True
+    lines: tuple[dict[str, Any], ...] = ()
 
 
 class RequestError(Exception):
@@ -66,7 +68,9 @@ class _Lease:
 
 class CameraService:
     def __init__(self, source: Source, config: Config | None = None,
-                 health: Callable[[], dict[str, Any]] | None = None):
+                 health: Callable[[], dict[str, Any]] | None = None, pins: Callable[[], Gpio] | None = None,
+                 save: Callable[[dict[str, Any]], None] | None = None):
+        """`pins` makes the access to the GPIO header; `save` stores changed settings (name, lines) for good."""
         self.source = source
         self.config = config or Config()
         self.boot_id = secrets.token_hex(6)
@@ -75,6 +79,9 @@ class CameraService:
         self.warnings: list[str] = []
         self.applied: dict[str, Any] = {}
         self._health = health or dict
+        self._pins = pins
+        self._save = save
+        self.lines: LineSet | None = None
         self._lease: _Lease | None = None
         self._lock = threading.RLock()
         self._retire_lock = threading.RLock()       # held while a stream moves to storage; taken before _lock
@@ -92,6 +99,11 @@ class CameraService:
             for r in recover(self.config.spill_dir):
                 self.retained[r.stream_id] = r
                 log.warning("stream %s was never fully received: %d records kept", r.stream_id, len(r.index))
+        try:
+            self._set_lines(list(self.config.lines))
+        except SourceError as exc:
+            log.error("TTL lines are off: %s", exc)
+            self.warnings.append(f"TTL lines are off: {exc}")
         s = socket.create_server((self.config.host, self.config.port), backlog=16, reuse_port=False)
         self.port = s.getsockname()[1]
         self._listener = s
@@ -114,6 +126,8 @@ class CameraService:
         for s in list(self._connections):
             _shut(s)
         self.source.close()
+        if self.lines is not None:
+            self.lines.close()
 
     def kill(self) -> None:
         """Test helper: vanish as in a power cut. Nothing is finished or saved."""
@@ -124,7 +138,78 @@ class CameraService:
         self.source.stop()
 
     def describe(self) -> dict[str, Any]:
-        return {**self.source.describe(), "name": self.config.name, "version": __version__, "boot_id": self.boot_id}
+        return {**self.source.describe(), "name": self.config.name, "version": __version__, "boot_id": self.boot_id,
+                "lines": self.lines.inputs() if self.lines else [],
+                "line_config": [line.to_dict() for line in self.lines.lines] if self.lines else []}
+
+    # ------------------------------------------------------------------ TTL lines
+
+    def _set_lines(self, entries: list[dict[str, Any]]) -> None:
+        lines = parse(entries)
+        old, self.lines = self.lines, None
+        if old is not None:
+            old.close()
+        if lines:
+            if self._pins is None:
+                raise SourceError("this camera has no GPIO header")
+            self.lines = LineSet(self._pins(), lines)
+        if hasattr(self.source, "pulses"):
+            self.source.pulses = self.lines.pulses_at if self.lines is not None else None
+
+    def _annotate(self, frame: Captured) -> Captured:
+        """What the lines were doing when the frame was taken."""
+        if self.lines is None:
+            return frame
+        count, _length = self.lines.pulses_at(frame.timestamp_ns)
+        return replace(frame, line_status=self.lines.status_at(frame.timestamp_ns), trigger_count=count)
+
+    def _update_outputs(self) -> None:
+        lines, stream = self.lines, self.stream
+        if lines is None:
+            return
+        running = stream is not None and not stream.ended and isinstance(stream.store, FrameStore)
+        lines.set("recording", running and not stream.waiting)
+        warning = False
+        if stream is not None:
+            b = stream.store.stats()
+            limit = b.ram_limit + b.spill_limit
+            warning = any(stream.dropped.values()) or bool(limit and (b.ram_used + b.spill_used) / limit > 0.7)
+        lines.set("warning", warning)
+
+    def op_set_lines(self, request: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            self._need_lease(request)
+            if self.stream is not None and not self.stream.ended:
+                raise RequestError("streaming", "lines cannot change while the camera is streaming")
+            before = [line.to_dict() for line in self.lines.lines] if self.lines else []
+            try:
+                self._set_lines(request.get("lines"))
+            except SourceError:
+                self._set_lines(before)
+                raise
+            self.config = replace(self.config, lines=tuple(request["lines"]))
+            self._store()
+            return {"line_config": [line.to_dict() for line in self.lines.lines] if self.lines else []}
+
+    def op_set_output(self, request: dict[str, Any]) -> None:
+        with self._lock:
+            self._need_lease(request)
+            if self.lines is None:
+                raise RequestError("camera", "no lines are configured")
+            self.lines.set_user(int(request.get("gpio", -1)), bool(request.get("active")))
+
+    def op_set_name(self, request: dict[str, Any]) -> None:
+        name = request.get("name")
+        if not isinstance(name, str) or len(name) > 60 or not name.isprintable():
+            raise RequestError("bad_request", "a name is up to 60 printable characters")
+        with self._lock:
+            self._need_lease(request)
+            self.config = replace(self.config, name=name.strip())
+            self._store()
+
+    def _store(self) -> None:
+        if self._save is not None:
+            self._save({"name": self.config.name, "lines": list(self.config.lines)})
 
     # ------------------------------------------------------------------ discovery
 
@@ -356,7 +441,8 @@ class CameraService:
                 "state": "idle" if stream is None else "ended" if stream.ended else "streaming",
                 "controller": lease.client_name if lease else None,
                 "stream": stream.status() if stream else None, "health": self._health(),
-                "retained": self._retained_list(), "warnings": list(self.warnings)}
+                "retained": self._retained_list(), "warnings": list(self.warnings),
+                "line_levels": self.lines.levels() if self.lines else {}}
 
     def op_apply(self, request: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
@@ -379,17 +465,35 @@ class CameraService:
             encoder = make_encoder("raw" if native else a["stream_format"], int(a.get("quality") or 0), w, h, a["fps"])
             stream_id = secrets.token_hex(6)
             preview = bool(request.get("preview"))
+            gate = None
+            if request.get("gate") and not preview:
+                if self.lines is None:
+                    raise SourceError("no line is set to start and stop the recording: set one with 'piopsin lines'")
+                pre_s = min(max(float(request.get("pre_trigger_s") or 0.0), 0.0), 10.0)
+                box: list[Stream] = []
+                window = self.lines.arm(lambda w: self._gate_event(box, w), self.source.clock_ns())
+                gate = Gate(window, round(pre_s * 1e9))
+            if self.lines is not None:
+                self.lines.reset_counts(self.source.clock_ns())
             stream = Stream(self.source, LatestStore() if preview else self._new_store(stream_id, request), encoder, a,
                             workers=self.config.encoder_threads, stream_id=stream_id,
-                            fps_limit=PREVIEW_FPS if preview else None)
+                            fps_limit=PREVIEW_FPS if preview else None, gate=gate, annotate=self._annotate)
+            if gate is not None:
+                box.append(stream)
             try:
                 stream.start()
             except BaseException:
                 stream.store.close()
                 raise
             self.stream = stream
+            self._update_outputs()
             log.info("stream %s started for %s: %s", stream_id, self._lease.client_name, a)
             return {"stream": stream_id, "boot_id": self.boot_id, "clock_ns": self.source.clock_ns()}
+
+    def _gate_event(self, box: list[Stream], window) -> None:
+        if box:
+            box[0].gate_changed(window)
+            self._update_outputs()
 
     def _new_store(self, stream_id: str, request: dict[str, Any]) -> FrameStore:
         folder = self.config.spill_dir / stream_id if self.config.spill_dir is not None else None
@@ -408,6 +512,7 @@ class CameraService:
         if stream is None:
             raise RequestError("no_stream", "the camera is not streaming")
         stream.finish(str(request.get("reason") or "stopped"))
+        self._update_outputs()
         return {"head": stream.store.head}
 
     def op_stop(self, request: dict[str, Any]) -> None:
@@ -434,6 +539,9 @@ class CameraService:
         if stream is not None:
             stream.finish("discarded")
             stream.store.close(discard=True)
+        if self.lines is not None:
+            self.lines.disarm()
+            self._update_outputs()
 
     def _retire(self, stream: Stream, reason: str) -> None:
         stream.finish(reason)
@@ -454,7 +562,11 @@ class CameraService:
                 self.retained[r.stream_id] = r
 
     def _watch_loop(self) -> None:
-        while not self._stop.wait(1.0):
+        while not self._stop.wait(0.25):
+            try:
+                self._update_outputs()
+            except Exception as exc:  # noqa: BLE001 - an output pin must not end the watch
+                log.warning("output lines: %s", exc)
             with self._retire_lock:
                 with self._lock:
                     lease, stream = self._lease, self.stream

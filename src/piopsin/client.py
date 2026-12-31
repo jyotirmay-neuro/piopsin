@@ -85,7 +85,7 @@ class Applied:
 
 @dataclass(frozen=True)
 class Flow:
-    """`state`: idle | live | catching_up | link_down | ended | lost"""
+    """`state`: idle | live | waiting (for a start or trigger signal) | catching_up | link_down | ended | lost"""
 
     state: str
     pending: int = 0                # frames captured but not read yet, as far as known
@@ -213,6 +213,16 @@ class Camera:
         self._applied = reply["values"]
         return Applied(reply["values"], reply["warnings"])
 
+    def set_lines(self, lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Say what each GPIO line does (see `piopsin.server.lines`); kept by the camera for good."""
+        return self.request("set_lines", 30, lines=lines)["line_config"]
+
+    def set_output(self, gpio: int, active: bool) -> None:
+        self.request("set_output", gpio=gpio, active=active)
+
+    def set_name(self, name: str) -> None:
+        self.request("set_name", name=name)
+
     def status(self) -> dict[str, Any]:
         self._last_status = self.request("status")
         return self._last_status
@@ -297,15 +307,18 @@ class Camera:
         self._lost: str | None = None
         self._need_key = True
         self._preview = False
+        self._gated = False
         self._reader: threading.Thread | None = None
         self._halt = threading.Event()
 
-    def start(self, note: str = "", preview: bool = False) -> str:
+    def start(self, note: str = "", preview: bool = False, gate: bool = False, pre_trigger_s: float = 0.0) -> str:
         """Start streaming. With `preview`, only the newest frame is ever delivered, at a reduced rate: for looking
-        at, not for recording."""
+        at, not for recording. With `gate`, the camera's start-stop line decides when the recording begins and ends;
+        `pre_trigger_s` adds frames from just before the start signal."""
         self._stop_data()
         self._reset_stream()
-        reply = self.request("start", 150, note=note, preview=preview)
+        reply = self.request("start", 150, note=note, preview=preview, gate=gate, pre_trigger_s=pre_trigger_s)
+        self._gated = gate
         self._preview = preview
         self._stream_id = reply["stream"]
         self._last_status = {}
@@ -394,6 +407,9 @@ class Camera:
                 state = "link_down"
             else:
                 state = "catching_up" if pending > max(8.0, self._fps()) else "live"
+                triggered = self._applied.get("trigger", "off") == "external"
+                if pending <= 0 and (triggered or (self._gated and stream.get("waiting", True))):
+                    state = "waiting"
             return Flow(state, max(0, pending), down, self._reconnects, fill,
                         sum((stream.get("dropped") or {}).values()))
 

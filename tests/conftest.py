@@ -20,8 +20,9 @@ class Rig:
         source = source or SimSource(width=320, height=240)
         limits = Limits(ram_bytes=ram, spill_bytes=spill, reserve_bytes=0, segment_bytes=1 * MB)
         config.setdefault("discovery", False)
+        made = {k: config.pop(k) for k in ("pins", "save") if k in config}
         s = CameraService(source, Config(host="127.0.0.1", port=0, limits=limits,
-                                         spill_dir=self.tmp / spill_dir if spill else None, **config))
+                                         spill_dir=self.tmp / spill_dir if spill else None, **config), **made)
         s.start()
         self._cleanup.append(s.close)
         return s

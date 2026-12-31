@@ -29,6 +29,7 @@ from piopsin import sensors
 from piopsin.protocol import Codec, FrameFlag, PixelFormat
 from piopsin.server import board, imaging
 from piopsin.server.encode import quality_of
+from piopsin.server.lines import PwmTrigger
 from piopsin.server.source import Applied, Captured, Settings, SourceError
 
 log = logging.getLogger("piopsin.camera")
@@ -57,12 +58,14 @@ class PiCamera:
     def __init__(self, camera_num: int = 0, runtime_dir: Path = Path("/run/piopsin"),
                  modules: Path = Path("/sys/module"), device_tree: Path = board.DEVICE_TREE,
                  video_device: Path = Path("/dev/video11"),
-                 pulses: Callable[[int], tuple[int | None, float | None]] | None = None):
+                 pulses: Callable[[int], tuple[int | None, float | None]] | None = None,
+                 pwm: PwmTrigger | None = None):
         self._board = board.board(device_tree)
         self._serial = board.serial(device_tree)
         self._modules = modules
         self._video_device = video_device
-        self._pulses = pulses                   # timestamp -> (trigger count, pulse width in us), from the I/O lines
+        self.pulses = pulses                    # timestamp -> (trigger count, pulse width in us), from the I/O lines
+        self._pwm = pwm or PwmTrigger()
         target = "pisp" if self._board in ("Pi5", "Pi500", "CM5") else "bcm2835"
         try:
             os.environ.setdefault("LIBCAMERA_RPI_CONFIG_FILE", str(quiet_timeout_config(target, runtime_dir)))
@@ -140,11 +143,12 @@ class PiCamera:
     def triggers(self) -> list[str]:
         """Trigger modes possible right now."""
         t = self.profile.trigger
-        if t.get("method") == "module":
-            return ["external"] if (self._modules / t["module"] / "parameters" / "trigger_mode").exists() else []
-        if t.get("method") == "overlay":
-            return ["external"] if self.boot_trigger() else []
-        return []
+        possible = (t.get("method") == "module"
+                    and (self._modules / t["module"] / "parameters" / "trigger_mode").exists()) \
+            or (t.get("method") == "overlay" and self.boot_trigger())
+        if not possible:
+            return []
+        return ["external", "internal"] if self._pwm.available else ["external"]
 
     def boot_trigger(self) -> bool:
         """Was the system started with this sensor in trigger mode (sensors that can only change at boot)?"""
@@ -186,6 +190,8 @@ class PiCamera:
                     "sensor_mode": f"{mode['size'][0]}x{mode['size'][1]} {mode['bit_depth']} bit"}
             if s.trigger == "off":
                 self._read_back(held, s, warnings)
+            elif s.trigger == "internal":
+                held["fps"], held["exposure_us"] = self._pulse_train(s, mode)[2:]
             elif self.profile.trigger.get("exposure") == "pulse":
                 held["exposure_us"] = None          # each trigger pulse sets it
             self._applied = held
@@ -218,6 +224,18 @@ class PiCamera:
         return replace(s, fps=fps, exposure_us=clamp("exposure_us", s.exposure_us, limits, min(5000.0, limits[1])),
                        gain_db=clamp("gain_db", s.gain_db, self._gain_limits, 0.0))
 
+    def _pulse_train(self, s: Settings, mode: dict[str, Any]) -> tuple[float, str, float, float]:
+        """(pulse length in us, active level, fps, exposure in us) for pulses this camera makes itself."""
+        t = self.profile.trigger
+        if s.fps > mode["fps"]:
+            raise SourceError(f"this sensor takes at most {mode['fps']:g} triggered frames per second at this size")
+        fps = 1e9 / round(1e9 / s.fps)
+        if t["exposure"] == "pulse":
+            offset = t.get("exposure_offset_us", 0.0)
+            pulse = max(1.0, round(s.exposure_us - offset, 3))
+            return pulse, t["active"], fps, pulse + offset
+        return min(1000.0, 5e5 / s.fps), t["active"], fps, s.exposure_us
+
     def _why_no_trigger(self) -> str:
         t = self.profile.trigger
         if not t:
@@ -234,7 +252,7 @@ class PiCamera:
             path = self._modules / t["module"] / "parameters" / "trigger_mode"
             if not path.exists():
                 return
-            value = str(t["on"] if trigger == "external" else 0)
+            value = str(0 if trigger == "off" else t["on"])
             if path.read_text().strip() != value:
                 try:
                     path.write_text(value)
@@ -316,6 +334,8 @@ class PiCamera:
             self._on_frame = on_frame
             self._hardware = self._make_hardware(a, on_frame) if a["stream_format"] in ("h264", "mjpeg") \
                 and self._has_video_hardware else None
+            if a["trigger"] == "internal":
+                self._pulse = self._pulse_train(Settings(fps=a["fps"], exposure_us=a["exposure_us"]), {"fps": 1e9})
             self._cam.set_controls(self._start_controls)
             self._cam.post_callback = self._completed
             self._last_frame_at = time.monotonic()
@@ -325,7 +345,10 @@ class PiCamera:
             except Exception as exc:
                 self._running.clear()
                 raise SourceError(f"the camera did not start: {exc}") from None
-            if not triggered:
+            if a["trigger"] == "internal":
+                pulse = self._pulse
+                self._pwm.start(pulse[2], pulse[0], pulse[1])
+            if a["trigger"] != "external":
                 self._watch = threading.Thread(target=self._watch_loop, args=(on_error, 5.0 / a["fps"]),
                                                name="camera-watch", daemon=True)
                 self._watch.start()
@@ -338,9 +361,11 @@ class PiCamera:
         a, g = self._applied, self._geometry
         meta = request.get_metadata()
         timestamp = int(meta["SensorTimestamp"])
-        count, pulse_us = self._pulses(timestamp) if self._pulses is not None else (None, None)
+        count, pulse_us = self.pulses(timestamp) if self.pulses is not None else (None, None)
         exposure = _exposure(meta)
-        if a["trigger"] != "off" and self.profile.trigger.get("exposure") == "pulse":
+        if a["trigger"] == "internal":
+            exposure = a["exposure_us"]
+        elif a["trigger"] == "external" and self.profile.trigger.get("exposure") == "pulse":
             exposure = None if pulse_us is None else pulse_us + self.profile.trigger.get("exposure_offset_us", 0.0)
         frame = Captured(
             frame_id=self._counter.next(self._sequence(request), timestamp), timestamp_ns=timestamp, data=b"",
@@ -386,6 +411,8 @@ class PiCamera:
         with self._lock:
             if not self._running.is_set():
                 return
+            if self._applied.get("trigger") == "internal":
+                self._pwm.stop()
             self._running.clear()
             self._cam.stop()
             self._cam.post_callback = None
