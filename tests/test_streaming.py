@@ -428,3 +428,59 @@ def test_protocol_version_is_checked(rig, monkeypatch):
     with pytest.raises(protocol.ProtocolError, match="version 2"):
         protocol.decode(data)
     s.close()
+
+
+def test_preview_is_never_behind(rig):
+    """The viewer is slow and so is the network: what it shows is still the present."""
+    s = rig.service()
+    p = rig.proxy(s, rate=3e6)
+    cam = rig.camera(p)
+    cam.open()
+    cam.apply(fps=100, stream_format="raw")
+    cam.start(preview=True)
+    ids = []
+    for _ in range(8):
+        time.sleep(0.25)
+        f = cam.read(2)
+        ids.append(f.meta.frame_id)
+        age_ms = (s.source.clock_ns() - f.meta.timestamp_ns) / 1e6
+        assert age_ms < 400, ids
+        f.release()
+    assert ids == sorted(set(ids))
+    cam.stop()
+    cam.start()                                     # recording afterwards is complete again
+    assert_complete(read_n(cam, 30), s.source)
+
+
+def test_measure_link(rig):
+    s = rig.service()
+    cam = rig.camera(rig.proxy(s, rate=20e6))
+    assert 5e6 < cam.measure_link(0.5) < 25e6
+    cam.open()
+    cam.start()
+    assert cam.measure_link(0.2) is None
+
+
+def test_reopen_with_the_same_client_keeps_what_was_unread(rig):
+    s = rig.service(ram=64 * MB, spill=200 * MB)
+    cam = rig.camera(s)
+    begin(cam)
+    read_n(cam, 10)
+    time.sleep(0.5)
+    cam.open()
+    assert len(s.retained) == 1
+    cam.start()
+    assert_complete(read_n(cam, 10), s.source)
+
+
+def test_frames_dropped_at_the_very_end_are_reported(rig):
+    s = rig.service(ram=1 * MB)
+    p = rig.proxy(s)
+    cam = rig.camera(p, timeout=1.0)
+    begin(cam)
+    p.cut(refuse=True)
+    wait_for(lambda: s.stream.dropped["buffer"] > 20, what="drops")
+    s.stream.finish("test")
+    p.restore()
+    frames, info = drain(cam)
+    assert info["trailing_dropped"] == info["dropped"]["buffer"] == info["captured"] - len(frames)

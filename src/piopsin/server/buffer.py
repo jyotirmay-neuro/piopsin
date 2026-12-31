@@ -142,6 +142,10 @@ class FrameStore:
             raise OSError(f"{path.name}: record {seq} is incomplete on storage")
         return data
 
+    def next_after(self, seq: int) -> int:
+        """The sequence number to ask for after record `seq` was sent."""
+        return seq + 1
+
     def ack(self, seq: int) -> None:
         """Everything up to and including `seq` has arrived: forget it."""
         doomed: list[Path] = []
@@ -326,6 +330,60 @@ class FrameStore:
         getattr(os, "fdatasync", os.fsync)(fd)
         if hasattr(os, "posix_fadvise"):
             os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+
+
+class LatestStore:
+    """For a live view: holds only the newest record, so the picture is never behind. Skipped frames are not lost
+    data, nobody asked to keep them."""
+
+    folder = None
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._record: bytes | None = None
+        self._head = 0
+        self._given = 0
+        self._closed = False
+
+    def put(self, seq: int, record: bytes, force: bool = False) -> bool:
+        with self._changed:
+            self._record, self._head = record, seq
+            self._changed.notify_all()
+            return True
+
+    def get(self, seq: int, timeout: float | None = None) -> bytes | None:
+        with self._changed:
+            self._changed.wait_for(lambda: self._closed or self._head >= seq, timeout)
+            if self._head < seq:
+                return None
+            self._given = self._head
+            return self._record
+
+    def next_after(self, seq: int) -> int:
+        with self._changed:
+            return self._given + 1
+
+    def ack(self, seq: int) -> None:
+        pass
+
+    @property
+    def head(self) -> int:
+        return self._head
+
+    @property
+    def acked(self) -> int:
+        return self._given
+
+    def stats(self) -> BufferStats:
+        return BufferStats()
+
+    def persist(self, timeout: float | None = None) -> bool:
+        return True
+
+    def close(self, discard: bool = True) -> None:
+        with self._changed:
+            self._closed = True
+            self._changed.notify_all()
 
 
 # ---------------------------------------------------------------------------- after a crash

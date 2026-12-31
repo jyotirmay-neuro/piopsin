@@ -68,7 +68,8 @@ class StreamLost(CameraError):
 
 class StreamEnded(Exception):
     """Every frame of the stream has been read. `info` holds the camera's own final counts (`captured` is None when
-    the stream was finished during an outage, before the camera could report them)."""
+    the stream was finished during an outage, before the camera could report them). `trailing_dropped` counts frames the
+    camera dropped after the last one it could deliver, which no gap in the frame numbers shows."""
 
     def __init__(self, info: dict[str, Any]):
         super().__init__(info.get("reason", "ended"))
@@ -239,14 +240,19 @@ class Camera:
 
     def _sync_clock(self, rounds: int = 8) -> None:
         for _ in range(rounds):
-            t0 = time.monotonic_ns()
+            t0 = time.perf_counter_ns()
             clock = self.request("ping")["clock_ns"]
-            t1 = time.monotonic_ns()
+            t1 = time.perf_counter_ns()
             self._offsets.append((t1 - t0, clock - (t0 + t1) // 2))
 
     def clock_offset_ns(self) -> int | None:
-        """Camera clock minus this computer's `time.monotonic_ns()`, from the quickest recent round trip."""
+        """Camera clock minus this computer's `time.perf_counter_ns()`, from the quickest recent round trip."""
         return min(self._offsets)[1] if self._offsets else None
+
+    def to_host_ns(self, timestamp_ns: int) -> int | None:
+        """A frame's timestamp on this computer's `time.perf_counter_ns()` clock, good to a few milliseconds."""
+        offset = self.clock_offset_ns()
+        return None if offset is None else timestamp_ns - offset
 
     def _beat_loop(self) -> None:
         while not self._closed.wait(1.0):
@@ -254,9 +260,9 @@ class Camera:
             if not self._control_lock.acquire(blocking=False):
                 continue                # a request is running: that is a sign of life too
             try:
-                t0 = time.monotonic_ns()
+                t0 = time.perf_counter_ns()
                 status = self._request("status", None, {})
-                t1 = time.monotonic_ns()
+                t1 = time.perf_counter_ns()
                 self._offsets.append((t1 - t0, status["clock_ns"] - (t0 + t1) // 2))
                 self._last_status = status
                 if self._finish_wanted is not None and self._stream_id is not None:
@@ -284,16 +290,21 @@ class Camera:
         self._reconnects = 0
         self._cutoff_ns: int | None = None
         self._finish_wanted: str | None = None
+        self._trimmed = False
         self._ended: dict[str, Any] | None = None
         self._lost: str | None = None
         self._need_key = True
+        self._preview = False
         self._reader: threading.Thread | None = None
         self._halt = threading.Event()
 
-    def start(self, note: str = "") -> str:
+    def start(self, note: str = "", preview: bool = False) -> str:
+        """Start streaming. With `preview`, only the newest frame is ever delivered, at a reduced rate: for looking
+        at, not for recording."""
         self._stop_data()
         self._reset_stream()
-        reply = self.request("start", 150, note=note)
+        reply = self.request("start", 150, note=note, preview=preview)
+        self._preview = preview
         self._stream_id = reply["stream"]
         self._last_status = {}
         self._down_since = time.monotonic()
@@ -310,7 +321,7 @@ class Camera:
         told as soon as it is back, and frames from after this moment are left out."""
         offset = self.clock_offset_ns()
         if offset is not None and self._cutoff_ns is None:
-            self._cutoff_ns = time.monotonic_ns() + offset
+            self._cutoff_ns = time.perf_counter_ns() + offset
         self._finish_wanted = reason
         try:
             self.request("finish", 30, reason=reason)
@@ -336,11 +347,14 @@ class Camera:
                     self._queued -= size
                     self._cond.notify_all()
                     if isinstance(item, dict):
-                        self._ended = item
+                        last, stored = item.get("last_frame_id"), item.get("last_stored_frame_id")
+                        trailing = 0 if self._trimmed or last is None else last - (-1 if stored is None else stored)
+                        self._ended = {**item, "trailing_dropped": trailing}
                     elif isinstance(item, Frame) and self._cutoff_ns is not None \
                             and item.meta.timestamp_ns > self._cutoff_ns:
                         # Taken after `finish` was called. If the camera has stopped, its END record with the final
                         # counts is right behind; if it cannot be reached, it may still be recording: end here.
+                        self._trimmed = True
                         if self._finish_wanted is None:
                             self._read = max(self._read, item.meta.seq)
                             continue
@@ -462,7 +476,7 @@ class Camera:
             meta = record.frame()
             if meta.seq <= self._received:
                 continue
-            if meta.seq != self._received + 1 and not target.get("retained"):
+            if meta.seq != self._received + 1 and not target.get("retained") and not self._preview:
                 raise protocol.ProtocolError(f"record {meta.seq} after {self._received}")
             if meta.codec is Codec.H264:
                 if self._need_key and not meta.flags & FrameFlag.KEYFRAME:
@@ -478,8 +492,11 @@ class Camera:
 
     def _enqueue(self, item: Any, size: int, halt: threading.Event) -> None:
         with self._cond:
-            while self._queued and self._queued + size > QUEUE_BYTES and not halt.is_set():
+            while not self._preview and self._queued and self._queued + size > QUEUE_BYTES and not halt.is_set():
                 self._cond.wait(0.5)    # the reader is slow: let the camera's buffer take it
+            if self._preview:
+                self._queue.clear()
+                self._queued = 0
             self._queue.append((item, size))
             self._queued += size
             self._cond.notify_all()
@@ -523,6 +540,25 @@ class Camera:
         if self._reader is not None and self._reader is not threading.current_thread():
             self._reader.join(timeout=10)
         self._reader = None
+
+    def measure_link(self, seconds: float = 1.0) -> float | None:
+        """Bytes per second this connection carries; None while the camera is streaming."""
+        s, _device = _connect(self.host, self.port, self._key, self._timeout)
+        total, start = 0, None
+        try:
+            s.sendall(protocol.encode_json(Kind.ATTACH, {"speed_test": seconds}))
+            while True:
+                record = protocol.recv(s)
+                now = time.perf_counter()
+                if start is None:
+                    start = now             # the first record only starts the clock
+                else:
+                    total += len(record.payload)
+        except (OSError, protocol.ConnectionClosed, protocol.ProtocolError):
+            pass
+        finally:
+            s.close()
+        return total / (now - start) if total else None
 
     # ------------------------------------------------------------------ retained streams
 

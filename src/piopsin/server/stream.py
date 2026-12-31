@@ -16,7 +16,7 @@ from dataclasses import replace
 from typing import Any
 
 from piopsin.protocol import Codec, FrameFlag, FrameMeta, Kind, encode_frame, encode_json
-from piopsin.server.buffer import FrameStore
+from piopsin.server.buffer import FrameStore, LatestStore
 from piopsin.server.encode import RawEncoder
 from piopsin.server.source import Captured, Source
 
@@ -26,8 +26,9 @@ QUEUE_BYTES = 48 << 20
 
 
 class Stream:
-    def __init__(self, source: Source, store: FrameStore, encoder: RawEncoder, applied: dict[str, Any],
-                 workers: int = 3, stream_id: str | None = None, queue_bytes: int = QUEUE_BYTES):
+    def __init__(self, source: Source, store: FrameStore | LatestStore, encoder: RawEncoder, applied: dict[str, Any],
+                 workers: int = 3, stream_id: str | None = None, queue_bytes: int = QUEUE_BYTES,
+                 fps_limit: float | None = None):
         self.id = stream_id or uuid.uuid4().hex[:12]
         self.source, self.store, self.encoder, self.applied = source, store, encoder, applied
         self.captured = 0
@@ -37,6 +38,8 @@ class Stream:
         self.error = ""
         self.last_frame_id: int | None = None
         self.last_timestamp_ns: int | None = None
+        self.last_stored_frame_id: int | None = None
+        self._min_interval_ns = 0.95e9 / fps_limit if fps_limit else 0.0    # live view only
         self._queue_limit = queue_bytes
         self._queued = 0
         self._need_key = False
@@ -63,6 +66,9 @@ class Stream:
         size = len(frame.data)
         with self._cond:
             if self._stopping:
+                return
+            if self._min_interval_ns and self.last_timestamp_ns is not None \
+                    and frame.timestamp_ns - self.last_timestamp_ns < self._min_interval_ns:
                 return
             self.captured += 1
             self.last_frame_id, self.last_timestamp_ns = frame.frame_id, frame.timestamp_ns
@@ -127,6 +133,8 @@ class Stream:
                              trigger_count=frame.trigger_count, flags=frame.flags)
             if not self.store.put(seq, encode_frame(meta, frame.data)):
                 self._drop("buffer", frame)
+                continue
+            self.last_stored_frame_id = frame.frame_id
 
     # ------------------------------------------------------------------ the end
 
@@ -146,11 +154,12 @@ class Stream:
             seq = self.store.head + 1
             self.store.put(seq, encode_json(Kind.END, {
                 "seq": seq, "reason": reason, "error": self.error, "captured": self.captured, "dropped": self.dropped,
-                "last_frame_id": self.last_frame_id, "last_timestamp_ns": self.last_timestamp_ns}), force=True)
+                "last_frame_id": self.last_frame_id, "last_stored_frame_id": self.last_stored_frame_id,
+                "last_timestamp_ns": self.last_timestamp_ns}), force=True)
             self.end_reason = reason
             self.ended = True
             log.info("stream %s finished (%s): %d captured, %d dropped, %d waiting to be received", self.id, reason,
-                     self.captured, sum(self.dropped.values()), self.store.stats().pending - 1)
+                     self.captured, sum(self.dropped.values()), max(0, self.store.stats().pending - 1))
 
     def status(self) -> dict[str, Any]:
         stats = self.store.stats()

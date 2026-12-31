@@ -25,7 +25,7 @@ from typing import Any
 
 from piopsin import __version__, protocol
 from piopsin.protocol import Kind
-from piopsin.server.buffer import FrameStore, Limits, Retained, recover
+from piopsin.server.buffer import FrameStore, LatestStore, Limits, Retained, recover
 from piopsin.server.encode import make_encoder
 from piopsin.server.source import Settings, Source, SourceError
 from piopsin.server.stream import Stream
@@ -33,6 +33,7 @@ from piopsin.server.stream import Stream
 log = logging.getLogger("piopsin.service")
 
 SILENT_S = 10.0             # a lease holder silent for this long may be replaced
+PREVIEW_FPS = 15.0
 SEND_TIMEOUT_MS = 15_000    # unacknowledged TCP data for this long means the link is dead
 
 
@@ -232,7 +233,18 @@ class CameraService:
                 raise RequestError("no_stream", "the stream no longer exists on the camera")
             return self.stream.id, self.stream.store
 
+    def _speed_test(self, conn: socket.socket, seconds: float) -> None:
+        """Send incompressible data as fast as the link takes it; the client measures."""
+        chunk = protocol.encode(Kind.KEEPALIVE, payload=secrets.token_bytes(256 << 10))
+        until = time.monotonic() + min(max(seconds, 0.1), 5.0)
+        while time.monotonic() < until and not self._stop.is_set():
+            conn.sendall(chunk)
+
     def _serve_data(self, conn: socket.socket, attach: dict[str, Any]) -> None:
+        if attach.get("speed_test"):
+            if self.stream is None:
+                self._speed_test(conn, float(attach["speed_test"]))
+            return
         try:
             key, store = self._records(attach)
         except RequestError as exc:
@@ -268,7 +280,7 @@ class CameraService:
                     conn.sendall(keepalive)
                     continue
                 conn.sendall(record)
-                seq += 1
+                seq = store.next_after(seq)
         finally:
             with self._lock:
                 if self._data_sockets.get(key) is conn:
@@ -307,7 +319,10 @@ class CameraService:
                 silent = time.monotonic() - lease.seen
                 streaming = self.stream is not None
                 same = bool(client_id) and lease.client_id == client_id
-                if silent < SILENT_S or (streaming and not same and not request.get("force")):
+                renewed = lease.token == request.get("token")
+                if renewed:
+                    pass
+                elif silent < SILENT_S or (streaming and not same and not request.get("force")):
                     state = "recording" if streaming else "open"
                     raise RequestError("busy", f"the camera is {state} on {lease.client_name}"
                                        + (f" (not heard from for {silent:.0f} s)" if silent >= SILENT_S else ""))
@@ -363,13 +378,10 @@ class CameraService:
             native = a["stream_format"] in self.source.describe().get("native_stream_formats", ["raw"])
             encoder = make_encoder("raw" if native else a["stream_format"], int(a.get("quality") or 0), w, h, a["fps"])
             stream_id = secrets.token_hex(6)
-            folder = self.config.spill_dir / stream_id if self.config.spill_dir is not None else None
-            manifest = {"device": self.describe(), "settings": a, "stream": stream_id, "started_unix": time.time(),
-                        "client": self._lease.client_name, "note": str(request.get("note") or "")}
-            used = sum(r.size for r in self.retained.values())
-            limits = replace(self.config.limits, spill_bytes=max(0, self.config.limits.spill_bytes - used))
-            stream = Stream(self.source, FrameStore(limits, folder, manifest), encoder, a,
-                            workers=self.config.encoder_threads, stream_id=stream_id)
+            preview = bool(request.get("preview"))
+            stream = Stream(self.source, LatestStore() if preview else self._new_store(stream_id, request), encoder, a,
+                            workers=self.config.encoder_threads, stream_id=stream_id,
+                            fps_limit=PREVIEW_FPS if preview else None)
             try:
                 stream.start()
             except BaseException:
@@ -378,6 +390,15 @@ class CameraService:
             self.stream = stream
             log.info("stream %s started for %s: %s", stream_id, self._lease.client_name, a)
             return {"stream": stream_id, "boot_id": self.boot_id, "clock_ns": self.source.clock_ns()}
+
+    def _new_store(self, stream_id: str, request: dict[str, Any]) -> FrameStore:
+        folder = self.config.spill_dir / stream_id if self.config.spill_dir is not None else None
+        manifest = {"device": self.describe(), "settings": self.applied, "stream": stream_id,
+                    "started_unix": time.time(), "client": self._lease.client_name,
+                    "note": str(request.get("note") or "")}
+        used = sum(r.size for r in self.retained.values())
+        limits = replace(self.config.limits, spill_bytes=max(0, self.config.limits.spill_bytes - used))
+        return FrameStore(limits, folder, manifest)
 
     def op_finish(self, request: dict[str, Any]) -> dict[str, Any]:
         """Stop capturing but keep delivering what was captured."""
@@ -416,6 +437,8 @@ class CameraService:
 
     def _retire(self, stream: Stream, reason: str) -> None:
         stream.finish(reason)
+        if isinstance(stream.store, LatestStore):
+            return
         pending = stream.store.stats().pending
         complete = stream.store.persist(timeout=120)
         if not complete:
