@@ -98,7 +98,7 @@ class FrameFlag(enum.IntFlag):
 class FrameMeta:
     seq: int                            # position in the stream: contiguous, one per delivered record
     frame_id: int                       # the camera's own count: jumps when frames were dropped on the camera
-    timestamp_ns: int                   # start of exposure, the camera's clock
+    timestamp_ns: int                   # start of the frame as the sensor interface reports it, the camera's clock
     width: int
     height: int
     codec: Codec = Codec.RAW
