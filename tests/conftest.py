@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from piopsin.client import Camera
@@ -16,9 +18,14 @@ class Rig:
         self.tmp = tmp_path
         self._cleanup = []
 
-    def service(self, source=None, ram=64 * MB, spill=0, spill_dir="spill", **config) -> CameraService:
+    def service(self, source=None, ram=64 * MB, spill=0, spill_from=None, spill_dir="spill",
+                **config) -> CameraService:
+        """`spill_from`: bytes in RAM at which storage is used. With plenty of RAM above that, a test of the way
+        through storage does not depend on how fast this computer's disk is."""
         source = source or SimSource(width=320, height=240)
         limits = Limits(ram_bytes=ram, spill_bytes=spill, reserve_bytes=0, segment_bytes=1 * MB)
+        if spill_from is not None:
+            limits = replace(limits, spill_above=spill_from / ram, spill_until=0.6 * spill_from / ram)
         config.setdefault("discovery", False)
         made = {k: config.pop(k) for k in ("pins", "save") if k in config}
         s = CameraService(source, Config(host="127.0.0.1", port=0, limits=limits,

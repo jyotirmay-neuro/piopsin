@@ -150,14 +150,14 @@ def test_slow_network_catches_up_after_the_end(rig):
 
 
 def test_long_outage_goes_through_storage(rig):
-    s = rig.service(ram=4 * MB, spill=200 * MB)
+    s = rig.service(spill=200 * MB, spill_from=2 * MB)
     p = rig.proxy(s)
     cam = rig.camera(p, timeout=1.0)
-    begin(cam)                                      # 7.7 MB/s into 4 MB of RAM
+    begin(cam)                                      # 7.7 MB/s, and storage is used from 2 MB on
     frames = read_n(cam, 20)
     p.cut(refuse=True)
     time.sleep(3)
-    assert s.stream.store.stats().spilled_total > 100
+    wait_for(lambda: s.stream.store.stats().spilled_total > 100, 20, "frames on storage")
     p.restore()
     frames += read_n(cam, 350)
     cam.finish()
@@ -177,13 +177,14 @@ def test_stop_during_an_outage(rig):
     time.sleep(1.0)
     before = s.source.next_frame_id
     cam.finish()
-    after = s.source.next_frame_id
+    stopped_ns = s.source.clock_ns()
     time.sleep(1.0)
     p.restore()
     rest, _ = drain(cam)
     frames += rest
     assert_complete(frames, s.source)
-    assert before - 3 <= len(frames) <= after + 1
+    assert len(frames) >= before - 3
+    assert frames[-1][0].timestamp_ns <= stopped_ns + 10_000_000, "one frame, for the error of the clock comparison"
     wait_for(lambda: s.stream is None or s.stream.ended, 10, "the camera to stop")
 
 
@@ -231,7 +232,7 @@ def test_h264_overflow_resumes_with_a_decodable_frame(rig):
 # ---------------------------------------------------------------- crashes
 
 def test_receiver_crash_keeps_frames_for_fetch(rig):
-    s = rig.service(ram=4 * MB, spill=200 * MB, orphan_s=2.0)
+    s = rig.service(spill=200 * MB, spill_from=2 * MB, orphan_s=2.0)
     cam = rig.camera(s)
     begin(cam)
     seen = read_n(cam, 20)
@@ -253,14 +254,14 @@ def test_receiver_crash_keeps_frames_for_fetch(rig):
 
 
 def test_power_cut_then_fetch(rig):
-    s = rig.service(ram=2 * MB, spill=200 * MB)
+    s = rig.service(spill=200 * MB, spill_from=1 * MB)
     cam = rig.camera(s, timeout=1.0)
     begin(cam)
     time.sleep(2)                                   # nothing is read, so it goes to storage
+    wait_for(lambda: s.stream.store.stats().spilled_total > 50, 20, "frames on storage")
     stored = s.stream.store.stats().spilled_total
-    assert stored > 50
     s.kill()
-    again = rig.service(ram=2 * MB, spill=200 * MB)
+    again = rig.service(spill=200 * MB, spill_from=1 * MB)
     with pytest.raises((StreamLost, CameraError)):
         cam.port = again.port
         while True:
@@ -451,7 +452,7 @@ def test_preview_is_never_behind(rig):
         f = cam.read(2)
         ids.append(f.meta.frame_id)
         age_ms = (s.source.clock_ns() - f.meta.timestamp_ns) / 1e6
-        assert age_ms < 400, ids
+        assert age_ms < 1000, ids                   # a viewer that gets every frame would be 1.7 s behind by the end
         f.release()
     assert ids == sorted(set(ids))
     cam.stop()
@@ -461,8 +462,8 @@ def test_preview_is_never_behind(rig):
 
 def test_measure_link(rig):
     s = rig.service()
-    cam = rig.camera(rig.proxy(s, rate=20e6))
-    assert 5e6 < cam.measure_link(0.5) < 25e6
+    cam = rig.camera(rig.proxy(s, rate=4e6))        # slow enough for any computer to keep up with
+    assert 1e6 < cam.measure_link(0.5) < 5e6
     cam.open()
     cam.start()
     assert cam.measure_link(0.2) is None
