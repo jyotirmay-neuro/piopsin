@@ -110,6 +110,8 @@ def make_usable(device: str, label: str, run: Run = _run) -> bool:
         run("e2fsck", "-y", "-b", "32768", "-B", "4096", device)
         if _label(device, run) != label:
             return _format(device, label, run)
+        # That pass may mark the file system clean and still leave it unmountable (a broken orphan file).
+        run("e2fsck", "-f", "-y", device)
         log.warning("%s was damaged and has been repaired from its backup", label)
     code = run("e2fsck", "-p", device).returncode
     if code & ~0b11 == 0:               # fine, or repaired automatically
