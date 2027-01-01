@@ -131,7 +131,7 @@ class SimSource:
         self._thread = None
 
     def clock_ns(self) -> int:
-        return time.monotonic_ns()
+        return time.perf_counter_ns()
 
     def close(self) -> None:
         self.stop()
