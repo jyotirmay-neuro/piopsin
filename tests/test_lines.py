@@ -23,7 +23,7 @@ class FakePins:
         return {g: self.initial.get(g, False) for g in self.inputs}
 
     def drive(self, gpio, high, t=None):
-        self.on_edge(gpio, high, time.monotonic_ns() if t is None else t)
+        self.on_edge(gpio, high, time.perf_counter_ns() if t is None else t)
 
     def write(self, gpio, high):
         self.written.append((gpio, high))
@@ -112,11 +112,11 @@ def test_level_starts_and_stops_exactly(rig, fmt):
     assert cam.read(0) is None
     wait_for(lambda: cam.flow().state == "waiting", what="waiting")
     assert (5, True) not in pins.written
-    start = time.monotonic_ns()
+    start = time.perf_counter_ns()
     pins.drive(17, True, start)
     wait_for(lambda: (5, True) in pins.written, what="the recording output")
     time.sleep(0.6)
-    stop = time.monotonic_ns()
+    stop = time.perf_counter_ns()
     pins.drive(17, False, stop)
     frames, info = drain(cam)
     assert info["reason"] == "ttl"
@@ -135,7 +135,7 @@ def test_level_starts_and_stops_exactly(rig, fmt):
 def test_a_start_noticed_late_loses_nothing(rig):
     s, cam, pins = gated(rig)
     time.sleep(0.8)
-    start = time.monotonic_ns() - 300_000_000
+    start = time.perf_counter_ns() - 300_000_000
     pins.drive(17, True, start)
     first = read_n(cam, 1)[0][0].timestamp_ns
     assert start <= first < start + 11_000_000
@@ -144,7 +144,7 @@ def test_a_start_noticed_late_loses_nothing(rig):
 def test_pre_trigger_frames(rig):
     s, cam, pins = gated(rig, pre=0.5)
     time.sleep(1.2)
-    start = time.monotonic_ns()
+    start = time.perf_counter_ns()
     pins.drive(17, True, start)
     first = read_n(cam, 60)[0][0].timestamp_ns
     assert start - 500_000_000 <= first < start - 488_000_000
@@ -154,7 +154,7 @@ def test_edge_mode_and_level_already_active(rig):
     s, cam, pins = gated(rig, action="start-stop-edge")
     time.sleep(0.2)
     for _ in range(2):
-        t = time.monotonic_ns()
+        t = time.perf_counter_ns()
         pins.drive(17, True, t)
         pins.drive(17, False, t + 1_000_000)
         time.sleep(0.3)
@@ -188,7 +188,7 @@ def test_frames_carry_line_state_and_trigger_count(rig):
     cam.apply(fps=50)
     cam.start()
     read_n(cam, 5)
-    t = time.monotonic_ns()
+    t = time.perf_counter_ns()
     pins.drive(27, True, t)
     pins.drive(17, True, t)
     pins.drive(17, False, t + 1000)
